@@ -24,6 +24,9 @@ jobs:
             target: x86_64-unknown-linux-gnu
           - runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
+          # Cross-compiled on Linux with cargo-zigbuild + zig; macOS runners are slow to allocate.
+          - runner: ubuntu-24.04
+            target: aarch64-apple-darwin
     defaults:
       run:
         shell: bash
@@ -52,6 +55,14 @@ jobs:
           npm install --global pnpm@9.12.2
           pnpm config set store-dir .cache/pnpm
           python3 -m pip install -r requirements-dev.txt
+          if [[ "$CPR_TARGET" == "aarch64-apple-darwin" ]]; then
+            export PATH="$HOME/.cargo/bin:$PATH"
+            python3 -m pip install ziglang
+            ln -sf "$(python3 -c 'import os, ziglang; print(os.path.join(os.path.dirname(ziglang.__file__), "zig"))')" /usr/local/bin/zig
+            zig version
+            cargo install cargo-zigbuild --locked
+            rustup target add aarch64-apple-darwin
+          fi
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -82,7 +93,7 @@ jobs:
           export PATH="$PWD/.cache/tools/bin:$PATH"
           bash scripts/package.sh
       - name: Run packaged RPC regressions
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') && matrix.target != 'aarch64-apple-darwin' }}
         run: |
           python3 - <<'PY'
           import subprocess, sys, tarfile, tempfile
@@ -103,92 +114,9 @@ jobs:
             dist/*.tar.gz
             dist/*.tar.gz.sha256
 
-  build-macos:
-    name: Build aarch64-apple-darwin
-    runs-on: macos-15
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
-    env:
-      CPR_TARGET: aarch64-apple-darwin
-      CARGO_BUILD_JOBS: '2'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '24'
-          package-manager-cache: false
-      - name: Cache pnpm store
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          key: pnpm-v1-aarch64-apple-darwin-${{ hashFiles('frontend/pnpm-lock.yaml') }}
-          path: .cache/pnpm
-      - name: Install toolchains
-        run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup-init.sh
-          sh /tmp/rustup-init.sh -y --profile minimal --default-toolchain none
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          npm install --global pnpm@9.12.2
-          pnpm config set store-dir "$PWD/.cache/pnpm"
-          python3 --version
-          uname -m
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: backend -> target
-          key: aarch64-apple-darwin
-          cache-bin: 'false'
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-      - name: Check release version
-        env:
-          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
-        run: |
-          python3 - <<'PY'
-          import json, os, tomllib
-          from pathlib import Path
-          version = json.loads(Path('plugin.json').read_text())['version']
-          assert json.loads(Path('frontend/package.json').read_text())['version'] == version
-          assert tomllib.loads(Path('backend/Cargo.toml').read_text())['package']['version'] == version
-          tag = os.environ['RELEASE_TAG']
-          assert not tag or tag == 'v' + version, 'Tag and plugin version differ'
-          assert not tag or Path(f'docs/releases/{tag}.md').is_file(), 'Missing release notes'
-          PY
-      - name: Build and verify package
-        env:
-          CPR_RELEASE_BUILD: ${{ startsWith(github.ref, 'refs/tags/v') && '1' || '0' }}
-        run: |
-          rustup show
-          python3 scripts/install_packager.py
-          export PATH="$PWD/.cache/tools/bin:$PATH"
-          bash scripts/package.sh
-      - name: Run packaged RPC regressions
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
-        run: |
-          python3 - <<'PY'
-          import subprocess, sys, tarfile, tempfile
-          from pathlib import Path
-          packages = list(Path('dist').glob('*.tar.gz'))
-          assert len(packages) == 1
-          with tempfile.TemporaryDirectory() as directory:
-              with tarfile.open(packages[0]) as archive:
-                  archive.extractall(directory, filter='data')
-              subprocess.run([sys.executable, 'scripts/protocol_smoke.py', '--binary',
-                              str(Path(directory) / 'bin/modeltrace-health'), '-v'], check=True)
-          PY
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: plugin-aarch64-apple-darwin
-          if-no-files-found: error
-          path: |
-            dist/*.tar.gz
-            dist/*.tar.gz.sha256
-
   release:
     name: Publish all architectures
-    needs: [build, build-macos]
+    needs: build
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 10

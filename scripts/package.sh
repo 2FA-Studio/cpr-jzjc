@@ -17,9 +17,15 @@ if [[ "${CPR_RELEASE_BUILD:-0}" != "1" ]]; then
 fi
 python3 scripts/collect_licenses.py
 if [[ "$target" == *-apple-darwin ]]; then
-  [[ "$(uname -s)" == Darwin ]] || { echo "macOS targets require a macOS host" >&2; exit 2; }
-  [[ "$(rustc -vV | sed -n 's/^host: //p')" == "$target" ]] || { echo "macOS build requires a matching host target (Apple Silicon)" >&2; exit 2; }
-  cargo build --manifest-path backend/Cargo.toml --locked --release --target "$target"
+  # Native on a matching Mac; otherwise cross-link with zig (e.g. Linux CI). 11.0 matches the native deployment target.
+  if [[ "$(uname -s)" == Darwin && "$(rustc -vV | sed -n 's/^host: //p')" == "$target" ]]; then
+    cargo build --manifest-path backend/Cargo.toml --locked --release --target "$target"
+  elif command -v cargo-zigbuild >/dev/null 2>&1 && command -v zig >/dev/null 2>&1; then
+    MACOSX_DEPLOYMENT_TARGET=11.0 cargo zigbuild --manifest-path backend/Cargo.toml --locked --release --target "$target"
+  else
+    echo "macOS targets require a matching Apple Silicon host, or cargo-zigbuild with zig on Linux" >&2
+    exit 2
+  fi
 elif command -v cargo-zigbuild >/dev/null 2>&1; then
   cargo zigbuild --manifest-path backend/Cargo.toml --locked --release --target "${target}.2.36"
 elif [[ "${CPR_NATIVE_BUILD:-0}" == "1" ]]; then

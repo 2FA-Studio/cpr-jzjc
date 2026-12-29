@@ -18,14 +18,14 @@
 
 ## 环境准备
 
-支持 Linux x86_64 和 ARM64（aarch64），以及在 Apple Silicon 上原生构建 macOS ARM64（`aarch64-apple-darwin`）；各目标共用业务代码与构建脚本。需要以下工具：
+支持 Linux x86_64 和 ARM64（aarch64），以及 macOS ARM64（`aarch64-apple-darwin`，在 Apple Silicon 上原生编译或在 Linux 上交叉编译）；各目标共用业务代码与构建脚本。需要以下工具：
 
 | 工具 | 要求或用途 |
 | --- | --- |
 | Rust | `rust-toolchain.toml` 固定为 1.99.1，含 rustfmt 和 Clippy |
 | Node.js / pnpm | Node.js >=24、pnpm 9.12.2，使用前端锁文件安装依赖 |
 | Python | >=3.11.4，仅用于验证脚本（标准库）；CI 使用 3.11.17 |
-| Zig / cargo-zigbuild | 构建 Linux glibc 2.36 目标的发布二进制；也可在匹配架构、glibc <=2.36 的 Linux 环境启用原生构建；macOS 目标不需要 |
+| Zig / cargo-zigbuild | 构建 Linux glibc 2.36 目标；在 Linux 上交叉编译 macOS 目标（CI 用 `pip install ziglang` 提供 zig）；Apple Silicon 原生构建不需要 |
 | cpr-plugin | `scripts/install_packager.py` 自动使用 `backend/Cargo.toml` 中 SDK 的固定提交安装 |
 
 ```bash
@@ -41,7 +41,7 @@ Rust 与前端依赖分别由 `backend/Cargo.lock` 和 `frontend/pnpm-lock.yaml`
 
 ## 自动构建与发布
 
-[GitHub Actions 工作流](../.github/workflows/build.yml) 在每次 PR、主分支更新和手动触发时，以独立原生 runner 验证 Linux x86_64、Linux ARM64 和 macOS ARM64。两个 Linux 任务在 Python 3.11.17 / Debian 12 容器内运行，避免原生链接引入高于 glibc 2.36 的依赖；macOS 任务在 `macos-15`（Apple Silicon）runner 上原生构建。
+[GitHub Actions 工作流](../.github/workflows/build.yml) 在每次 PR、主分支更新和手动触发时，以独立 runner 验证 Linux x86_64、Linux ARM64 和 macOS ARM64。三个任务都在 Python 3.11.17 / Debian 12 容器内运行，避免原生链接引入高于 glibc 2.36 的依赖；`aarch64-apple-darwin` 在 `ubuntu-24.04` 容器内用 cargo-zigbuild + zig 交叉编译，不依赖排队较久的 macOS runner。
 
 双架构实现的本地构建、架构防错与发布流程验证见 [ARM64 验证记录](verification-arm64.md)。
 
@@ -108,17 +108,25 @@ CPR_TARGET=aarch64-unknown-linux-gnu CPR_NATIVE_BUILD=1 \
 
 ### macOS ARM64 构建
 
-macOS 目标为 `aarch64-apple-darwin`（Apple Silicon 原生）。宿主 CPR 在 macOS 上以 `macos` / `aarch64` 识别平台，`cpr-plugin --target aarch64-apple-darwin` 写入清单的 `package.target` 为 `{"os":"macos","architecture":"aarch64"}`，只匹配 macOS ARM64 宿主；固定提交的打包工具不接受 `x86_64-apple-darwin`。在 Apple Silicon Mac 上准备好 Rust 1.99.1（含 rustfmt、Clippy）、Node.js >=24、pnpm 9.12.2、Python >=3.11.4 和 Xcode Command Line Tools 后执行：
+macOS 目标为 `aarch64-apple-darwin`（Apple Silicon）。宿主 CPR 在 macOS 上以 `macos` / `aarch64` 识别平台，`cpr-plugin --target aarch64-apple-darwin` 写入清单的 `package.target` 为 `{"os":"macos","architecture":"aarch64"}`，只匹配 macOS ARM64 宿主；固定提交的打包工具不接受 `x86_64-apple-darwin`。
+
+`scripts/package.sh` 在该目标上有两条路径，产物相同：
+
+- **Linux 交叉编译（CI 使用）**：在 Linux x86_64 构建设备上安装 `cargo-zigbuild` 和 zig（`python3 -m pip install ziglang`，把包内的 `zig` 可执行文件放进 `PATH`），脚本以 `MACOSX_DEPLOYMENT_TARGET=11.0 cargo zigbuild --target aarch64-apple-darwin` 链接 Mach-O 并写入 ad-hoc 代码签名。无需 macOS runner，也不使用 Apple SDK。
+- **Apple Silicon 原生**：在 Apple Silicon Mac 上准备 Rust 1.99.1（含 rustfmt、Clippy）、Node.js >=24、pnpm 9.12.2、Python >=3.11.4 和 Xcode Command Line Tools，脚本直接执行 `cargo build --release --target aarch64-apple-darwin`。
 
 ```bash
+# Linux 交叉编译（与 GitHub Actions 相同）
+python3 -m pip install ziglang && ln -sf "$(python3 -c 'import os, ziglang; print(os.path.join(os.path.dirname(ziglang.__file__), "zig"))')" /usr/local/bin/zig
+cargo install cargo-zigbuild --locked
 python3 scripts/install_packager.py
 export PATH="$PWD/.cache/tools/bin:$PATH"
 CPR_TARGET=aarch64-apple-darwin bash scripts/package.sh
 ```
 
-macOS 目标要求本机为 Apple Silicon 且 Rust 宿主目标为 `aarch64-apple-darwin`，直接原生编译，不使用 cargo-zigbuild，也不需要 glibc 检查。产物为 `dist/personal.modeltrace-health-<版本>-aarch64-apple-darwin.tar.gz` 及 `.sha256`。`verify_artifact.py` 对 macOS 包校验 Mach-O 64 位 ARM64 可执行文件、可执行权限、目标平台、资源摘要并运行进程内评分；`protocol_smoke.py` 在 macOS 上改用 `pgrep -P` 获取插件子进程。安装时将安装包上传到 macOS ARM64 宿主的「插件管理 → 安装插件 → 上传包」。构建与验证结果见 [macOS ARM64 验证记录](verification-macos.md)。
+产物为 `dist/personal.modeltrace-health-<版本>-aarch64-apple-darwin.tar.gz` 及 `.sha256`。`verify_artifact.py` 对 macOS 包校验 Mach-O 64 位 ARM64 可执行文件、`LC_CODE_SIGNATURE`、可执行权限、目标平台和资源摘要；原生 macOS 主机上还运行进程内评分。交叉编译出的 Mach-O 无法在 Linux 运行，所以 Linux 上跳过可执行文件的运行时检查，业务逻辑由同一工作流中的两个 Linux 目标完成完整 RPC 回归，交叉编译的二进制另需在 Apple Silicon Mac 上用 `protocol_smoke.py --binary ...` 验证。`protocol_smoke.py` 在 macOS 上改用 `pgrep -P` 获取插件子进程。安装时将安装包上传到 macOS ARM64 宿主的「插件管理 → 安装插件 → 上传包」。构建与验证结果见 [macOS ARM64 验证记录](verification-macos.md)。
 
-需要分别执行步骤时（macOS 将 `CPR_TARGET` 设为 `aarch64-apple-darwin`，并用 `cargo build --manifest-path backend/Cargo.toml --locked --release --target aarch64-apple-darwin` 代替 `cargo zigbuild ... "${task_target}.2.36"`）：
+需要分别执行步骤时（macOS 将 `CPR_TARGET` 设为 `aarch64-apple-darwin`，Linux 上把下文的 `cargo zigbuild ... "${task_target}.2.36"` 换成 `MACOSX_DEPLOYMENT_TARGET=11.0 cargo zigbuild --manifest-path backend/Cargo.toml --locked --release --target aarch64-apple-darwin`，Apple Silicon 本机用 `cargo build ... --target aarch64-apple-darwin`）：
 
 ```bash
 taskset -c "$task_cpu" pnpm --dir frontend build

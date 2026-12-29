@@ -23,19 +23,34 @@ def validate_elf(header, target):
         raise ValueError("Expected a 64-bit little-endian ELF file")
     if int.from_bytes(header[18:20], "little") != ELF_MACHINE[target]:
         raise ValueError(f"ELF architecture does not match {target}")
-def validate_macho(header, target):
-    # 64-bit little-endian Mach-O (MH_MAGIC_64 0xfeedfacf), cputype CPU_TYPE_ARM64, filetype MH_EXECUTE
-    if len(header) < 16 or header[:4] != b"\xcf\xfa\xed\xfe":
+def validate_macho(data, target):
+    # 64-bit little-endian Mach-O (MH_MAGIC_64 0xfeedfacf), cputype CPU_TYPE_ARM64, filetype MH_EXECUTE,
+    # plus an LC_CODE_SIGNATURE load command (arm64 macOS only runs signed executables; zig linkers ad-hoc sign).
+    if len(data) < 32 or data[:4] != b"\xcf\xfa\xed\xfe":
         raise ValueError("Expected a 64-bit little-endian Mach-O file")
-    if int.from_bytes(header[4:8], "little") != MACHO_CPU[target]:
+    if int.from_bytes(data[4:8], "little") != MACHO_CPU[target]:
         raise ValueError(f"Mach-O architecture does not match {target}")
-    if int.from_bytes(header[12:16], "little") != 2:
+    if int.from_bytes(data[12:16], "little") != 2:
         raise ValueError("Expected a Mach-O executable")
-def validate_binary(header, target):
+    commands = int.from_bytes(data[16:20], "little")
+    offset = 32
+    signed = False
+    for _ in range(commands):
+        if offset + 8 > len(data):
+            raise ValueError("Truncated Mach-O load commands")
+        command = int.from_bytes(data[offset:offset+4], "little")
+        size = int.from_bytes(data[offset+4:offset+8], "little")
+        if size < 8:
+            raise ValueError("Invalid Mach-O load command size")
+        signed = signed or command == 0x1d  # LC_CODE_SIGNATURE
+        offset += size
+    if not signed:
+        raise ValueError("Mach-O executable is not signed")
+def validate_binary(data, target):
     if target in MACHO_CPU:
-        validate_macho(header, target)
+        validate_macho(data, target)
     else:
-        validate_elf(header, target)
+        validate_elf(data[:20], target)
 
 package = Path(sys.argv[1]).resolve()
 source_manifest = json.loads((Path(__file__).resolve().parents[1]/'plugin.json').read_text())
@@ -64,7 +79,7 @@ with tempfile.TemporaryDirectory(prefix='modeltrace-package-check-') as director
     assert set(manifest['package']['files']) == {manifest['main'], *manifest['resources']}
     for path, expected in manifest['package']['files'].items():
         assert hashlib.sha256((root/path).read_bytes()).hexdigest() == expected, path
-    validate_binary((root/manifest['main']).read_bytes()[:32], target)
+    validate_binary((root/manifest['main']).read_bytes(), target)
     assert os.access(root/manifest['main'], os.X_OK), 'Plugin binary must be executable'
     class Page(HTMLParser):
         def handle_starttag(self,tag,attrs):
@@ -76,8 +91,12 @@ with tempfile.TemporaryDirectory(prefix='modeltrace-package-check-') as director
             assert a.get('type') != 'module'
     Page().feed((root/'web/index.html').read_text())
     assert not (root/'runtime').exists(), 'Python runtime must no longer be packaged'
-    if os.environ.get('CPR_RELEASE_BUILD') == '1':
-        print(json.dumps({'artifact':package.name,'sha256':digest,'bytes':package.stat().st_size},indent=2))
+    # A cross-compiled macOS binary cannot run on a Linux host; the Linux targets run the full RPC regression instead.
+    runnable_here = (target in MACHO_CPU) == (sys.platform == 'darwin')
+    if os.environ.get('CPR_RELEASE_BUILD') == '1' or not runnable_here:
+        result={'artifact':package.name,'sha256':digest,'bytes':package.stat().st_size}
+        if not runnable_here: result['runtimeCheck']='skipped: cross-compiled binary does not run on this host'
+        print(json.dumps(result,indent=2))
         sys.exit(0)
     # Score through the packaged binary: the detector is embedded and decoded in-process.
     host=Host(binary=root/'bin/modeltrace-health')
