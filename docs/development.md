@@ -18,14 +18,14 @@
 
 ## 环境准备
 
-支持 Linux x86_64 和 ARM64（aarch64），两种架构共用业务代码与构建脚本。需要以下工具：
+支持 Linux x86_64 和 ARM64（aarch64），以及在 Apple Silicon 上原生构建 macOS ARM64（`aarch64-apple-darwin`）；各目标共用业务代码与构建脚本。需要以下工具：
 
 | 工具 | 要求或用途 |
 | --- | --- |
 | Rust | `rust-toolchain.toml` 固定为 1.99.1，含 rustfmt 和 Clippy |
 | Node.js / pnpm | Node.js >=24、pnpm 9.12.2，使用前端锁文件安装依赖 |
 | Python | >=3.11.4，仅用于验证脚本（标准库）；CI 使用 3.11.17 |
-| Zig / cargo-zigbuild | 构建 glibc 2.36 目标的发布二进制；也可在匹配架构、glibc <=2.36 的 Linux 环境启用原生构建 |
+| Zig / cargo-zigbuild | 构建 Linux glibc 2.36 目标的发布二进制；也可在匹配架构、glibc <=2.36 的 Linux 环境启用原生构建；macOS 目标不需要 |
 | cpr-plugin | `scripts/install_packager.py` 自动使用 `backend/Cargo.toml` 中 SDK 的固定提交安装 |
 
 ```bash
@@ -41,15 +41,15 @@ Rust 与前端依赖分别由 `backend/Cargo.lock` 和 `frontend/pnpm-lock.yaml`
 
 ## 自动构建与发布
 
-[GitHub Actions 工作流](../.github/workflows/build.yml) 在每次 PR、主分支更新和手动触发时，以独立原生 runner 验证 x86_64、ARM64。两个任务都在 Python 3.11.17 / Debian 12 容器内运行，避免原生链接引入高于 glibc 2.36 的依赖。
+[GitHub Actions 工作流](../.github/workflows/build.yml) 在每次 PR、主分支更新和手动触发时，以独立原生 runner 验证 Linux x86_64、Linux ARM64 和 macOS ARM64。两个 Linux 任务在 Python 3.11.17 / Debian 12 容器内运行，避免原生链接引入高于 glibc 2.36 的依赖；macOS 任务在 `macos-15`（Apple Silicon）runner 上原生构建。
 
 双架构实现的本地构建、架构防错与发布流程验证见 [ARM64 验证记录](verification-arm64.md)。
 
-每个任务调用同一个 `scripts/package.sh`，检查 Rust、前端、评分及构建脚本，验证最终包的 ELF 架构、资源摘要和进程内启动评分，再执行最终包二进制的完整 RPC 回归。缓存键包含目标架构和依赖输入，两个任务使用各自工作区，不共享运行时和许可证输出。
+每个任务调用同一个 `scripts/package.sh`，检查 Rust、前端、评分及构建脚本，验证最终包的二进制架构、资源摘要和进程内启动评分，再执行最终包二进制的完整 RPC 回归。缓存键包含目标架构和依赖输入，各任务使用各自工作区，不共享运行时和许可证输出。
 
 日常功能修改无需增加 ARM64 专用操作。维护者一次性在仓库规则中将 `Build x86_64-unknown-linux-gnu` 和 `Build aarch64-unknown-linux-gnu` 设为必需检查。
 
-发布时同步 `plugin.json`、`backend/Cargo.toml` 和 `frontend/package.json` 中的同一个版本，推送 `v<版本>` 标签。工作流检查版本一致性，等待两个构建任务通过，核对两份安装包及摘要后上传 GitHub Release。安装包名称和 manifest 的 `package.target` 区分架构，插件版本不加架构后缀。
+发布时同步 `plugin.json`、`backend/Cargo.toml` 和 `frontend/package.json` 中的同一个版本，推送 `v<版本>` 标签。工作流检查版本一致性，等待三个构建任务通过，核对三份安装包及摘要后上传 GitHub Release。安装包名称和 manifest 的 `package.target` 区分架构，插件版本不加架构后缀。
 
 升级 CPR SDK 时，打包工具自动跟随 SDK 提交；验证脚本从源码 manifest 读取预期兼容范围。升级 lm-detector 时，用上游 `sdk/rust/src` 中的 `analysis`、`challenge`、`codec`、`error`、`features`、`ranker` 覆盖 `backend/src/lmfpd/`（把 `crate::` 改为 `super::`），同步 `data.rs` 的解码部分，并用 `https://lm.ikale.io/data/` 的 `bundle.json` 与解压后的 `shared_detector.bin` 替换 `vendor/lmfpd/data/`，更新 `SOURCE.json`。
 
@@ -106,7 +106,19 @@ CPR_TARGET=aarch64-unknown-linux-gnu CPR_NATIVE_BUILD=1 \
 
 该脚本安装前端依赖、构建页面、检查 Rust、运行单元测试、收集许可、生成发布二进制，并通过官方 CLI 打包、验证安装包。最终产物在 `dist/`，包括 `.tar.gz` 与对应 `.sha256`。完整 RPC 回归由 CI 对最终安装包执行；本地也可通过 `protocol_smoke.py --binary ...` 运行。浏览器及跨版本升级验证需另外运行。
 
-需要分别执行步骤时：
+### macOS ARM64 构建
+
+macOS 目标为 `aarch64-apple-darwin`（Apple Silicon 原生）。宿主 CPR 在 macOS 上以 `macos` / `aarch64` 识别平台，`cpr-plugin --target aarch64-apple-darwin` 写入清单的 `package.target` 为 `{"os":"macos","architecture":"aarch64"}`，只匹配 macOS ARM64 宿主；固定提交的打包工具不接受 `x86_64-apple-darwin`。在 Apple Silicon Mac 上准备好 Rust 1.99.1（含 rustfmt、Clippy）、Node.js >=24、pnpm 9.12.2、Python >=3.11.4 和 Xcode Command Line Tools 后执行：
+
+```bash
+python3 scripts/install_packager.py
+export PATH="$PWD/.cache/tools/bin:$PATH"
+CPR_TARGET=aarch64-apple-darwin bash scripts/package.sh
+```
+
+macOS 目标要求本机为 Apple Silicon 且 Rust 宿主目标为 `aarch64-apple-darwin`，直接原生编译，不使用 cargo-zigbuild，也不需要 glibc 检查。产物为 `dist/personal.modeltrace-health-<版本>-aarch64-apple-darwin.tar.gz` 及 `.sha256`。`verify_artifact.py` 对 macOS 包校验 Mach-O 64 位 ARM64 可执行文件、可执行权限、目标平台、资源摘要并运行进程内评分；`protocol_smoke.py` 在 macOS 上改用 `pgrep -P` 获取插件子进程。安装时将安装包上传到 macOS ARM64 宿主的「插件管理 → 安装插件 → 上传包」。构建与验证结果见 [macOS ARM64 验证记录](verification-macos.md)。
+
+需要分别执行步骤时（macOS 将 `CPR_TARGET` 设为 `aarch64-apple-darwin`，并用 `cargo build --manifest-path backend/Cargo.toml --locked --release --target aarch64-apple-darwin` 代替 `cargo zigbuild ... "${task_target}.2.36"`）：
 
 ```bash
 taskset -c "$task_cpu" pnpm --dir frontend build

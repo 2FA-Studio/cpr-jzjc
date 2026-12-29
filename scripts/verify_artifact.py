@@ -1,4 +1,4 @@
-"""Verify archive digests, isolated-page resources, ELF architecture, and packaged in-process scoring."""
+"""Verify archive digests, isolated-page resources, binary architecture, and packaged in-process scoring."""
 import hashlib
 import json
 import os
@@ -11,12 +11,31 @@ from html.parser import HTMLParser
 from protocol_smoke import Host
 
 ELF_MACHINE={"x86_64-unknown-linux-gnu":62,"aarch64-unknown-linux-gnu":183}
-TARGETS=ELF_MACHINE
+MACHO_CPU={"aarch64-apple-darwin":0x0100000c}
+PLATFORM={
+    "x86_64-unknown-linux-gnu":{"os":"linux","architecture":"x86_64"},
+    "aarch64-unknown-linux-gnu":{"os":"linux","architecture":"aarch64"},
+    "aarch64-apple-darwin":{"os":"macos","architecture":"aarch64"},
+}
+TARGETS=PLATFORM
 def validate_elf(header, target):
     if len(header) < 20 or header[:6] != b"\x7fELF\x02\x01":
         raise ValueError("Expected a 64-bit little-endian ELF file")
     if int.from_bytes(header[18:20], "little") != ELF_MACHINE[target]:
         raise ValueError(f"ELF architecture does not match {target}")
+def validate_macho(header, target):
+    # 64-bit little-endian Mach-O (MH_MAGIC_64 0xfeedfacf), cputype CPU_TYPE_ARM64, filetype MH_EXECUTE
+    if len(header) < 16 or header[:4] != b"\xcf\xfa\xed\xfe":
+        raise ValueError("Expected a 64-bit little-endian Mach-O file")
+    if int.from_bytes(header[4:8], "little") != MACHO_CPU[target]:
+        raise ValueError(f"Mach-O architecture does not match {target}")
+    if int.from_bytes(header[12:16], "little") != 2:
+        raise ValueError("Expected a Mach-O executable")
+def validate_binary(header, target):
+    if target in MACHO_CPU:
+        validate_macho(header, target)
+    else:
+        validate_elf(header, target)
 
 package = Path(sys.argv[1]).resolve()
 source_manifest = json.loads((Path(__file__).resolve().parents[1]/'plugin.json').read_text())
@@ -41,11 +60,12 @@ with tempfile.TemporaryDirectory(prefix='modeltrace-package-check-') as director
     for field in ('version', 'stages'):
         assert middleware[field] == source_manifest['contributes']['middleware'][field], f'Middleware {field} differs from source'
     assert manifest['package']['protocolVersion'] == 9
-    assert manifest['package']['target'] == {'os': 'linux', 'architecture': target.split('-')[0]}
+    assert manifest['package']['target'] == PLATFORM[target]
     assert set(manifest['package']['files']) == {manifest['main'], *manifest['resources']}
     for path, expected in manifest['package']['files'].items():
         assert hashlib.sha256((root/path).read_bytes()).hexdigest() == expected, path
-    validate_elf((root/manifest['main']).read_bytes()[:20], target)
+    validate_binary((root/manifest['main']).read_bytes()[:32], target)
+    assert os.access(root/manifest['main'], os.X_OK), 'Plugin binary must be executable'
     class Page(HTMLParser):
         def handle_starttag(self,tag,attrs):
             a=dict(attrs)

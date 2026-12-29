@@ -8,7 +8,7 @@ import subprocess
 ROOT=Path(__file__).resolve().parents[1]
 destination=ROOT/'legal/THIRD_PARTY.txt'
 marker='\n\n===== PLUGIN DEPENDENCIES =====\n'
-base=destination.read_text().split(marker)[0]
+base=destination.read_text().split(marker)[0].rstrip('\n')  # idempotent: marker keeps its own leading newlines
 chunks=[base,marker];seen=set()
 
 def add(name,root):

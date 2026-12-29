@@ -4,7 +4,7 @@ task_root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$task_root"
 target="${CPR_TARGET:-x86_64-unknown-linux-gnu}"
 case "$target" in
-  x86_64-unknown-linux-gnu|aarch64-unknown-linux-gnu) ;;
+  x86_64-unknown-linux-gnu|aarch64-unknown-linux-gnu|aarch64-apple-darwin) ;;
   *) echo "Unsupported CPR_TARGET: $target" >&2; exit 2 ;;
 esac
 pnpm --dir frontend install --frozen-lockfile
@@ -16,7 +16,11 @@ if [[ "${CPR_RELEASE_BUILD:-0}" != "1" ]]; then
   node scripts/api_smoke.mjs
 fi
 python3 scripts/collect_licenses.py
-if command -v cargo-zigbuild >/dev/null 2>&1; then
+if [[ "$target" == *-apple-darwin ]]; then
+  [[ "$(uname -s)" == Darwin ]] || { echo "macOS targets require a macOS host" >&2; exit 2; }
+  [[ "$(rustc -vV | sed -n 's/^host: //p')" == "$target" ]] || { echo "macOS build requires a matching host target (Apple Silicon)" >&2; exit 2; }
+  cargo build --manifest-path backend/Cargo.toml --locked --release --target "$target"
+elif command -v cargo-zigbuild >/dev/null 2>&1; then
   cargo zigbuild --manifest-path backend/Cargo.toml --locked --release --target "${target}.2.36"
 elif [[ "${CPR_NATIVE_BUILD:-0}" == "1" ]]; then
   [[ "$(rustc -vV | sed -n 's/^host: //p')" == "$target" ]] || { echo "Native build requires a matching host target" >&2; exit 2; }

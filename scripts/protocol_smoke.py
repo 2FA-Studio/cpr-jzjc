@@ -22,6 +22,11 @@ ROOT=Path(__file__).resolve().parents[1]
 BINARY=ROOT/"backend/target/debug/modeltrace-health"
 LMFPD=ROOT/"vendor/lmfpd/data"
 def raw(v): return json.dumps(v,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode()
+def child_pids(pid):
+    """Direct children of the plugin process; Linux reads /proc, macOS uses pgrep."""
+    proc=Path(f'/proc/{pid}/task/{pid}/children')
+    if proc.exists():return set(proc.read_text().split())
+    return set(subprocess.run(['pgrep','-P',str(pid)],capture_output=True,text=True).stdout.split())
 
 def header_value(text):
     return base64.b64encode(text.encode()).decode('ascii')
@@ -3387,7 +3392,7 @@ class Integration(unittest.TestCase):
         self.config(lowConfidencePercent=0,degradedPercent=100)
         identity=self.submit();original=self.host.callback;workers=set()
         def callback(method,p,body):
-            workers.update(Path(f'/proc/{self.host.process.pid}/task/{self.host.process.pid}/children').read_text().split())
+            workers.update(child_pids(self.host.process.pid))
             if method=='host.model.stream_read':
                 return model_events({'type':'response.completed','response':{'output':[{'content':[{'type':'output_text','text':'1,2,3'}]}]}},end=True)
             return original(method,p,body)

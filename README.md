@@ -55,7 +55,7 @@
 | --- | --- |
 | 插件版本 | **3.7.2** |
 | CPR 宿主 | **3.70.0 正式版或 3.70.0-rc.4**（RPC v9）。RC3 请使用 [v3.7.1](https://github.com/Victor-Tau/cpr-jzjc/releases/tag/v3.7.1)，RC1、RC2 请使用 [v3.7.0](https://github.com/Victor-Tau/cpr-jzjc/releases/tag/v3.7.0)，3.69 请使用 [v3.3.0](https://github.com/Victor-Tau/cpr-jzjc/releases/tag/v3.3.0) |
-| 平台 | **Linux x86_64 或 ARM64，glibc 2.36+** |
+| 平台 | **Linux x86_64 或 ARM64，glibc 2.36+；macOS ARM64（Apple Silicon）** |
 | 运行模式 | `trustedProcess` |
 | 评分内核 | lm-detector Rust 原生实现，内置参考库与检测器，无需 Python 或额外服务 |
 
@@ -63,12 +63,12 @@
 
 ### 首次安装
 
-1. 从 [Releases](https://github.com/Victor-Tau/cpr-jzjc/releases/latest) 下载匹配宿主架构的安装包。x86_64 选择 `x86_64-unknown-linux-gnu.tar.gz`，ARM64 选择 `aarch64-unknown-linux-gnu.tar.gz`，可同时下载对应的 `.sha256` 校验文件。
+1. 从 [Releases](https://github.com/Victor-Tau/cpr-jzjc/releases/latest) 下载匹配宿主架构的安装包。Linux x86_64 选择 `x86_64-unknown-linux-gnu.tar.gz`，Linux ARM64 选择 `aarch64-unknown-linux-gnu.tar.gz`，macOS ARM64（Apple Silicon）选择 `aarch64-apple-darwin.tar.gz`，可同时下载对应的 `.sha256` 校验文件。
 2. 在 CPR 中打开「插件管理 → 安装插件 → 上传包」，上传下载的安装包并启用。
 3. 打开「账号降智检测 → 参数配置」，在「检测请求」选择已有计量 Key，在「降智检测」勾选初检方法，核对指纹检测模型及判定规则，点击「保存全部参数」。
 4. 回到「账户检测」，先选择一个账户执行检测，在报告中查看结果，再按需启用批量检测或定时检查。
 
-下载的是 Release 附件中的插件安装包；GitHub 自动生成的 `Source code` 归档用于源码开发。
+下载的是 Release 附件中的插件安装包；GitHub 自动生成的 `Source code` 归档用于源码开发。本仓库的 v3.7.2 Release 在官方 Linux 安装包之外增加了 macOS ARM64 安装包，三者都内置 2026-12-27 的上游指纹库（90 个模型，`shared_detector.bin` 的 SHA-256 为 `687a5804fc184ea7f714825363e85f2e4a94cd57f0d0d59c41dcc11ecf275512`）。
 
 
 检测请求由宿主绑定到账户 ID，沿用该账户的代理，并计入所选 Key 的用量。Key 的账户分组和模型权限由宿主校验，插件页面只读取 Key ID 和名称。
