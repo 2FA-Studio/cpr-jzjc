@@ -21,6 +21,11 @@ if [[ "$target" == *-apple-darwin ]]; then
   if [[ "$(uname -s)" == Darwin && "$(rustc -vV | sed -n 's/^host: //p')" == "$target" ]]; then
     cargo build --manifest-path backend/Cargo.toml --locked --release --target "$target"
   elif command -v cargo-zigbuild >/dev/null 2>&1 && command -v zig >/dev/null 2>&1; then
+    # zig bundles libSystem but no Apple frameworks, and rustc links CoreFoundation by default.
+    # scripts/apple-sdk only carries its install name: the binary imports no CoreFoundation symbols.
+    if [[ "$(uname -s)" != Darwin ]]; then
+      export SDKROOT="${SDKROOT:-$task_root/scripts/apple-sdk}"
+    fi
     MACOSX_DEPLOYMENT_TARGET=11.0 cargo zigbuild --manifest-path backend/Cargo.toml --locked --release --target "$target"
   else
     echo "macOS targets require a matching Apple Silicon host, or cargo-zigbuild with zig on Linux" >&2

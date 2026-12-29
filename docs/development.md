@@ -112,7 +112,7 @@ macOS 目标为 `aarch64-apple-darwin`（Apple Silicon）。宿主 CPR 在 macOS
 
 `scripts/package.sh` 在该目标上有两条路径，产物相同：
 
-- **Linux 交叉编译（CI 使用）**：在 Linux x86_64 构建设备上安装 `cargo-zigbuild` 和 zig（`python3 -m pip install ziglang`，把包内的 `zig` 可执行文件放进 `PATH`），脚本以 `MACOSX_DEPLOYMENT_TARGET=11.0 cargo zigbuild --target aarch64-apple-darwin` 链接 Mach-O 并写入 ad-hoc 代码签名。无需 macOS runner，也不使用 Apple SDK。
+- **Linux 交叉编译（CI 使用）**：在 Linux x86_64 构建设备上安装 `cargo-zigbuild` 和 zig（`python3 -m pip install ziglang`，把包内的 `zig` 可执行文件放进 `PATH`），脚本以 `MACOSX_DEPLOYMENT_TARGET=11.0 cargo zigbuild --target aarch64-apple-darwin` 链接 Mach-O 并写入 ad-hoc 代码签名。无需 macOS runner，也不使用 Apple SDK。zig 自带 `libSystem`，但不含 Apple 框架 stub，而 rustc 在 macOS 上默认传 `-framework CoreFoundation`；脚本把 `SDKROOT` 指向仓库内的 `scripts/apple-sdk`，其中只有列出安装名、不含任何符号的 CoreFoundation stub（二进制不引用 CoreFoundation 符号，运行期由系统加载真实框架）。
 - **Apple Silicon 原生**：在 Apple Silicon Mac 上准备 Rust 1.99.1（含 rustfmt、Clippy）、Node.js >=24、pnpm 9.12.2、Python >=3.11.4 和 Xcode Command Line Tools，脚本直接执行 `cargo build --release --target aarch64-apple-darwin`。
 
 ```bash

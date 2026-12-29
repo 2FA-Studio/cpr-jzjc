@@ -57,10 +57,10 @@ jobs:
           python3 -m pip install -r requirements-dev.txt
           if [[ "$CPR_TARGET" == "aarch64-apple-darwin" ]]; then
             export PATH="$HOME/.cargo/bin:$PATH"
-            python3 -m pip install ziglang
+            python3 -m pip install ziglang==0.17.1
             ln -sf "$(python3 -c 'import os, ziglang; print(os.path.join(os.path.dirname(ziglang.__file__), "zig"))')" /usr/local/bin/zig
             zig version
-            cargo install cargo-zigbuild --locked
+            cargo install cargo-zigbuild --locked --version 0.25.1
             rustup target add aarch64-apple-darwin
           fi
       - name: Cache Rust dependencies
